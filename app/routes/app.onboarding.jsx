@@ -52,26 +52,27 @@ async function verifyAppEmbedInTheme(admin, session, targetThemeId) {
 
     const themeName = liveTheme.name;
     const themeNumericId = liveTheme.id.split("/").pop();
-    const themeGid = liveTheme.id.startsWith("gid://") ? liveTheme.id : `gid://shopify/Theme/${themeNumericId}`;
+    const themeGid = liveTheme.id.startsWith("gid://")
+      ? liveTheme.id
+      : `gid://shopify/OnlineStoreTheme/${themeNumericId}`;
 
     let settingsContent = null;
     let productTemplateContent = null;
     let indexTemplateContent = null;
 
-    // 3. Try GraphQL node files query for settings_data.json and templates
+    // 3. Try GraphQL theme files query for settings_data.json and templates
     try {
       const filesRes = await admin.graphql(
         `#graphql
         query getThemeFilesForVerification($themeId: ID!) {
-          node(id: $themeId) {
-            ... on Theme {
-              files(filenames: ["config/settings_data.json", "templates/product.json", "templates/index.json"], first: 5) {
-                nodes {
-                  filename
-                  body {
-                    ... on OnlineStoreThemeFileBodyText {
-                      content
-                    }
+          theme(id: $themeId) {
+            id
+            files(filenames: ["config/settings_data.json", "templates/product.json", "templates/index.json"], first: 5) {
+              nodes {
+                filename
+                body {
+                  ... on OnlineStoreThemeFileBodyText {
+                    content
                   }
                 }
               }
@@ -81,7 +82,7 @@ async function verifyAppEmbedInTheme(admin, session, targetThemeId) {
         { variables: { themeId: themeGid } }
       );
       const filesJson = await filesRes.json();
-      const nodes = filesJson?.data?.node?.files?.nodes || [];
+      const nodes = filesJson?.data?.theme?.files?.nodes || [];
       for (const node of nodes) {
         if (node.filename === "config/settings_data.json" && node.body?.content) {
           settingsContent = node.body.content;
@@ -92,7 +93,7 @@ async function verifyAppEmbedInTheme(admin, session, targetThemeId) {
         }
       }
     } catch (gqlErr) {
-      console.warn("GraphQL node files query fallback to REST:", gqlErr?.message || gqlErr);
+      console.warn("GraphQL theme files query fallback to REST:", gqlErr?.message || gqlErr);
     }
 
     // 4. Fallback to REST Asset API for settings_data.json if needed
