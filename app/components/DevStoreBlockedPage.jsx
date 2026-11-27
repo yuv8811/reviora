@@ -106,6 +106,17 @@ export function DevStoreBlockedPage({ shop }) {
             <Mail size={16} />
             yuvora9@gmail.com
           </a>
+
+          <p
+            style={{
+              margin: "16px 0 0 0",
+              fontSize: "12px",
+              lineHeight: 1.5,
+              color: "#8c9196",
+            }}
+          >
+            Support hours: Monday – Saturday, 9:00 AM to 9:00 PM.
+          </p>
         </div>
       </div>
     </s-page>
