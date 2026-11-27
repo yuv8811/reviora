@@ -104,7 +104,7 @@ export function DevStoreBlockedPage({ shop }) {
             }}
           >
             <Mail size={16} />
-            yuvora9@gmail.com
+            Contact Us
           </a>
 
           <p
