@@ -3,9 +3,11 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import { AppProvider } from "@shopify/shopify-app-react-router/react";
 import { authenticate } from "../shopify.server";
 import { PageSkeleton } from "../components/PageSkeleton.jsx";
+import { DevStoreBlockedPage } from "../components/DevStoreBlockedPage.jsx";
 import { connectDB } from "../db.server.js";
 import { StoreReviews } from "../models/review.model.js";
 import { notifyAppInstall } from "../services/slack.server.js";
+import { BLOCK_DEV_STORES, getShopPlanInfo, isAllowedDevStore } from "../utils/devStoreGuard.server.js";
 import process from "process";
 
 export const loader = async ({ request }) => {
@@ -28,12 +30,35 @@ export const loader = async ({ request }) => {
 
   const { session, admin } = await authenticate.admin(request);
 
+  // Check Shopify plan & plan type, and persist to StoreReviews
+  const planInfo = await getShopPlanInfo(admin);
+  await connectDB();
+  await StoreReviews.updateOne(
+    { shop: session.shop },
+    {
+      $set: {
+        shopifyPlan: planInfo.planName,
+        isDevelopmentStore: planInfo.isDevStore,
+      },
+    },
+    { upsert: true }
+  );
+
+  // Block development stores when BLOCK_DEV_STORES is enabled and store is not allowlisted
+  if (BLOCK_DEV_STORES && planInfo.isDevStore && !isAllowedDevStore(session.shop)) {
+    return {
+      // eslint-disable-next-line no-undef
+      apiKey: process.env.SHOPIFY_API_KEY,
+      shop: session.shop,
+      isDevStoreBlocked: true,
+    };
+  }
+
   // Send Slack install alert if not already sent for this store
   notifyAppInstall({ shop: session.shop, admin }).catch((err) =>
     console.error("[Slack] Error checking install alert in app.jsx:", err)
   );
 
-  await connectDB();
   const storeDoc = await StoreReviews.findOne(
     { shop: session.shop },
     { onboardingCompleted: 1 }
@@ -84,22 +109,28 @@ export default function App() {
 
   return (
     <AppProvider embedded apiKey={apiKey}>
-      {!isOnboardingInProgress && (
-        <s-app-nav>
-          <s-link href="/app">Dashboard</s-link>
-          <s-link href="/app/reviews">Moderation Inbox</s-link>
-          {/* <s-link href="/app/requests">Requests</s-link> */}
-          <s-link href="/app/import">Import &amp; Export</s-link>
-          <s-link href="/app/widgets">Widgets</s-link>
-          <s-link href="/app/billing">Billing</s-link>
-        </s-app-nav>
-      )}
-      {isLoading ? (
-        <PageSkeleton />
+      {data?.isDevStoreBlocked ? (
+        <DevStoreBlockedPage shop={data?.shop} />
       ) : (
-        <div>
-          <Outlet />
-        </div>
+        <>
+          {!isOnboardingInProgress && (
+            <s-app-nav>
+              <s-link href="/app">Dashboard</s-link>
+              <s-link href="/app/reviews">Moderation Inbox</s-link>
+              {/* <s-link href="/app/requests">Requests</s-link> */}
+              <s-link href="/app/import">Import &amp; Export</s-link>
+              <s-link href="/app/widgets">Widgets</s-link>
+              <s-link href="/app/billing">Billing</s-link>
+            </s-app-nav>
+          )}
+          {isLoading ? (
+            <PageSkeleton />
+          ) : (
+            <div>
+              <Outlet />
+            </div>
+          )}
+        </>
       )}
     </AppProvider>
   );

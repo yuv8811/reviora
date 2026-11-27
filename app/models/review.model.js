@@ -79,6 +79,8 @@ const StoreReviewsSchema = new mongoose.Schema(
     shop: { type: String, required: true, unique: true, index: true },
     reviews: [SingleReviewSchema],
     plan: { type: String, enum: ["FREE", "PRO"], default: "FREE" },
+    shopifyPlan: { type: String, default: null },
+    isDevelopmentStore: { type: Boolean, default: false },
     widgetSettings: { type: mongoose.Schema.Types.Mixed, default: {} },
     onboardingStep: { type: Number, default: 1 },
     onboardingCompleted: { type: Boolean, default: false },

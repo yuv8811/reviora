@@ -141,7 +141,7 @@ export default function DashboardPage() {
 
   const handleSendFeatureRequest = () => {
     if (!featureTitle.trim()) return;
-    const mailto = `mailto:support@reviora.com?subject=${encodeURIComponent("Feature Request: " + featureTitle)}&body=${encodeURIComponent(featureDetails || featureTitle)}`;
+    const mailto = `mailto:yuvora9@gmail.com?subject=${encodeURIComponent("Feature Request: " + featureTitle)}&body=${encodeURIComponent(featureDetails || featureTitle)}`;
     window.open(mailto, "_blank");
     handleCloseFeatureModal();
     setFeatureSubmitted(true);
@@ -150,15 +150,22 @@ export default function DashboardPage() {
     setTimeout(() => setFeatureSubmitted(false), 5000);
   };
 
+  const [showSetupBanner, setShowSetupBanner] = useState(Boolean(loaderData?.justCompleted));
+
   const handleContactSupport = () => {
-    window.open("mailto:support@reviora.com?subject=Support%20Inquiry%20-%20Reviora", "_blank");
+    window.open("mailto:yuvora9@gmail.com?subject=Support%20Inquiry%20-%20Reviora", "_blank");
   };
 
   return (
     <s-page heading="Dashboard">
       <s-stack gap="base">
-        {loaderData?.justCompleted && (
-          <s-banner tone="success" heading="🎉 Setup Complete!">
+        {showSetupBanner && (
+          <s-banner
+            tone="success"
+            heading="🎉 Setup Complete!"
+            dismissible
+            onDismiss={() => setShowSetupBanner(false)}
+          >
             <s-paragraph>
               Congratulations! Your theme widgets and initial settings have been activated.
             </s-paragraph>
