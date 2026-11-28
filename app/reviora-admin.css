@@ -1938,3 +1938,25 @@ body.reviora-modal-open {
   opacity: 1 !important;
   z-index: 2147483647 !important;
 }
+
+.reviora-mail-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 1rem;
+}
+
+.reviora-mail-editor > div:first-child {
+  display: grid;
+  gap: 1rem;
+}
+
+.reviora-mail-preview {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  .reviora-mail-editor {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

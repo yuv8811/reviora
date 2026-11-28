@@ -2,6 +2,9 @@ import { authenticate, sessionStorage } from "../shopify.server";
 import { connectDB } from "../db.server";
 import { StoreReviews } from "../models/review.model";
 import { ReviewRequest } from "../models/reviewRequest.model";
+import { removeBrevoDomain } from "../utils/email.server.js";
+import { Resend } from "resend";
+import process from "node:process";
 
 /**
  * Mandatory Compliance Webhook: shop/redact
@@ -31,6 +34,12 @@ export const action = async ({ request }) => {
   try {
     await connectDB();
 
+    const store = await StoreReviews.findOne({ shop }, "mail.domainId mail.brevoDomain mail.brevoSenderId").lean();
+    await removeBrevoDomain(store?.mail);
+    if (store?.mail?.domainId) {
+      const { error } = await new Resend(process.env.RESEND_MAIL_API || process.env.RESEND_API_KEY).domains.remove(store.mail.domainId);
+      if (error && error.statusCode !== 404) throw new Error("Sending domain removal failed");
+    }
     // 1. Delete all reviews for this shop
     await StoreReviews.deleteOne({ shop });
 
@@ -49,6 +58,7 @@ export const action = async ({ request }) => {
     console.log(`[Compliance] Successfully erased all data for shop: ${shop}`);
   } catch (error) {
     console.error("[Compliance Error] shop/redact handling error:", error);
+    return new Response(null, { status: 503 });
   }
 
   return new Response(JSON.stringify({ received: true }), {

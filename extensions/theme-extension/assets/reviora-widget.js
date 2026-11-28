@@ -1013,6 +1013,17 @@
         };
       });
 
+      const invite = new URLSearchParams(window.location.search);
+      if (!this.inviteOpened && window.location.hash === "#reviora-review-form" &&
+          (invite.get("reviora_product") === this.productHandle || invite.get("reviora_product") === this.productId) && this.modalEl) {
+        this.inviteOpened = true;
+        openForm();
+        const rating = invite.get("rating");
+        if (/^[1-5]$/.test(rating)) {
+          updateStarButtons(Number(rating));
+        }
+      }
+
       // Drag and drop file uploads
       const dropzone = modal.querySelector("#reviora-dropzone");
       const fileInput = modal.querySelector("#reviora-file-input");

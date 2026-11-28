@@ -1,0 +1,200 @@
+import { templateLimits } from "../utils/reviewInvitation.js";
+import { randomBytes, createHash } from "node:crypto";
+import { resolveTxt } from "node:dns/promises";
+import process from "node:process";
+import { StoreReviews } from "../models/review.model.js";
+import { ReviewRequest } from "../models/reviewRequest.model.js";
+import {
+  defaultAddress,
+  brevo,
+  removeBrevoDomain,
+  validEmail,
+} from "../utils/email.server.js";
+import { sendSlackNotification } from "./slack.server.js";
+
+const digest = (value) => createHash("sha256").update(value).digest("hex");
+const token = () => randomBytes(18).toString("hex");
+
+export async function updateMail(shop, form) {
+  const intent = form.get("intent");
+  const address = String(form.get("address") || "")
+    .trim()
+    .toLowerCase();
+  const save = (fields) => StoreReviews.updateOne({ shop }, { $set: fields });
+  if (intent === "template") {
+    const template = {};
+    for (const [field, limit] of Object.entries(templateLimits)) {
+      const value = String(form.get(field) || "").trim();
+      if (!value || value.length > limit) throw new Error("Enter a "+field+" between 1 and "+limit+" characters.");
+      template[field] = value;
+    }
+    await save({"mail.template":template});
+    return "Review invitation template saved.";
+  }
+  if (intent === "settings") {
+    if (form.has("enabled")) defaultAddress();
+    await save({
+      "mail.name": String(form.get("name") || "")
+        .trim()
+        .slice(0, 80),
+      "mail.enabled": form.has("enabled"),
+    });
+    if (!form.has("enabled")) {
+      await ReviewRequest.updateMany(
+        { shop, status: "SCHEDULED", manual: { $ne: true }, productHandle: { $exists: true } },
+        { $set: { status: "CANCELLED" } },
+      );
+    }
+    return "Settings saved.";
+  }
+  if (intent === "confirm") {
+    const result = await StoreReviews.updateOne(
+      {
+        shop,
+        "mail.proof": digest(String(form.get("code")).trim()),
+        "mail.proofUntil": { $gt: new Date() },
+      },
+      [
+        { $set: { "mail.reply": "$mail.pendingReply" } },
+        { $unset: ["mail.proof", "mail.proofUntil", "mail.pendingReply"] },
+      ],
+      { updatePipeline: true },
+    );
+    if (!result.modifiedCount)
+      throw new Error("The confirmation code is invalid or expired.");
+    return "Reply address confirmed.";
+  }
+  if (intent === "reply") {
+    if (!validEmail(address)) throw new Error("Enter a valid reply address.");
+    const code = token();
+    const from = defaultAddress();
+    const now = Date.now();
+    const result = await StoreReviews.updateOne(
+      {
+        shop,
+        $or: [
+          { "mail.proofUntil": { $exists: false } },
+          { "mail.proofUntil": { $lte: new Date(now + 14 * 60000) } },
+        ],
+      },
+      {
+        $set: {
+          "mail.pendingReply": address,
+          "mail.proof": digest(code),
+          "mail.proofUntil": new Date(now + 15 * 60000),
+        },
+      },
+    );
+    if (!result.modifiedCount)
+      throw new Error("Wait one minute before requesting another code.");
+    await brevo("/smtp/email", "POST", {
+      sender: { name: "Reviora", email: from },
+      to: [{ email: address }],
+      subject: "Confirm your Reviora reply address",
+      textContent:
+        "Paste this code into Review emails within 15 minutes: " + code,
+    });
+    return "Check your inbox for the confirmation code.";
+  }
+  const mail =
+    (await StoreReviews.findOne({ shop }, "mail").lean())?.mail || {};
+  if (intent === "custom") {
+    if (!validEmail(address)) throw new Error("Enter a valid sender address.");
+    if (mail.brevoDomain && mail.custom !== address)
+      throw new Error("Remove the current custom sender before changing it.");
+    if (!mail.brevoDomain)
+      await save({ "mail.candidate": address, "mail.dnsToken": token() });
+    return "Sender saved.";
+  }
+  if (intent === "remove") {
+    await removeBrevoDomain(mail);
+    await StoreReviews.updateOne(
+      { shop, "mail.brevoDomain": mail.brevoDomain || null },
+      {
+        $unset: Object.fromEntries(
+          [
+            "brevoDomain",
+            "brevoSenderId",
+            "custom",
+            "domainStatus",
+            "candidate",
+            "dnsToken",
+          ].map((k) => ["mail." + k, 1]),
+        ),
+      },
+    );
+    return "Default sender selected.";
+  }
+  if (intent !== "verify") throw new Error("Unknown action.");
+  if (!mail.brevoDomain) {
+    if (!mail.candidate || !mail.dnsToken)
+      throw new Error("Enter a custom sender first.");
+    const domain = mail.candidate.split("@")[1];
+    const records = await resolveTxt("_reviora." + domain).catch(() => []);
+    if (!records.some((r) => r.join("") === mail.dnsToken))
+      throw new Error(
+        "Ownership TXT record not found yet. Check DNS and try again.",
+      );
+    await brevo("/senders/domains", "POST", { name: domain });
+    const saved = await StoreReviews.updateOne(
+      { shop, "mail.dnsToken": mail.dnsToken, "mail.brevoDomain": null },
+      {
+        $set: {
+          "mail.brevoDomain": domain,
+          "mail.custom": mail.candidate,
+          "mail.domainStatus": "pending",
+        },
+        $unset: { "mail.candidate": 1, "mail.dnsToken": 1 },
+      },
+    );
+    if (!saved.modifiedCount) {
+      await removeBrevoDomain({ brevoDomain: domain });
+      throw new Error("Sender changed. Refresh and try again.");
+    }
+    const limit = Number(process.env.BREVO_DOMAIN_LIMIT);
+    if (limit > 0) {
+      const { domains } = await brevo("/senders/domains");
+      if (domains?.length >= limit - 1)
+        await sendSlackNotification(
+          "Review Brevo domain capacity: " +
+            domains.length +
+            " domains configured.",
+        );
+    }
+    return "Domain registered. Add the sending records below.";
+  }
+  const path = "/senders/domains/" + encodeURIComponent(mail.brevoDomain);
+  const domain = await brevo(path);
+  if (!domain.authenticated) {
+    await brevo(path + "/authenticate", "PUT");
+    if (!(await brevo(path)).authenticated)
+      return "Verification pending. Check again after DNS propagates.";
+  }
+  let senderId = mail.brevoSenderId;
+  const findSender = async () =>
+    (await brevo("/senders")).senders?.find(
+      (s) => s.email.toLowerCase() === mail.custom,
+    );
+  let sender = await findSender();
+  if (!sender) {
+    const result = await brevo("/senders", "POST", {
+      email: mail.custom,
+      name: mail.name || shop.split(".")[0],
+    });
+    senderId = result.id;
+    sender = await findSender();
+  }
+  const active = Boolean(sender?.active);
+  await StoreReviews.updateOne(
+    { shop, "mail.brevoDomain": mail.brevoDomain, "mail.custom": mail.custom },
+    {
+      $set: {
+        "mail.brevoSenderId": sender?.id || senderId,
+        "mail.domainStatus": active ? "verified" : "pending",
+      },
+    },
+  );
+  return active
+    ? "Custom sender verified and active."
+    : "Sender activation pending. Check again after verification.";
+}

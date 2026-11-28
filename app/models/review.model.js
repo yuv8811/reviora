@@ -84,6 +84,12 @@ const StoreReviewsSchema = new mongoose.Schema(
     widgetSettings: { type: mongoose.Schema.Types.Mixed, default: {} },
     onboardingStep: { type: Number, default: 1 },
     onboardingCompleted: { type: Boolean, default: false },
+    mail: {
+      template: { subject: String, body: String, button: String },
+      enabled: Boolean, name: String, reply: String, pendingReply: String,
+      proof: String, proofUntil: Date, domainId: String, brevoDomain: String, brevoSenderId: Number, custom: String,
+      domainStatus: String, candidate: String, dnsToken: String,
+    },
     slackInstallNotifiedAt: { type: Date, default: null },
   },
   {

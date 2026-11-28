@@ -1,6 +1,7 @@
 import { authenticate, sessionStorage } from "../shopify.server";
 import { notifyAppUninstall } from "../services/slack.server.js";
 import { StoreReviews } from "../models/review.model.js";
+import { ReviewRequest } from "../models/reviewRequest.model.js";
 import { connectDB } from "../db.server.js";
 
 export const action = async ({ request }) => {
@@ -27,6 +28,7 @@ export const action = async ({ request }) => {
       { shop },
       {
         $set: {
+          "mail.enabled": false,
           slackInstallNotifiedAt: null,
           plan: "FREE",
           onboardingCompleted: false,
@@ -34,6 +36,7 @@ export const action = async ({ request }) => {
         },
       }
     );
+    await ReviewRequest.updateMany({ shop, status: "SCHEDULED" }, { $set: { status: "CANCELLED" } });
     notifyAppUninstall({ shop }).catch((e) =>
       console.error("[Slack] Error sending uninstall alert:", e)
     );
