@@ -2,16 +2,13 @@ import { useState } from "react";
 import { useLoaderData, Link, redirect } from "react-router";
 import { authenticate } from "../shopify.server.js";
 import { StoreReviews } from "../models/review.model.js";
-import { ReviewRequest } from "../models/reviewRequest.model.js";
 import { connectDB } from "../db.server.js";
 import { MetricCard } from "../components/MetricCard.jsx";
 import { StarRating } from "../components/StarRating.jsx";
-import { checkProPlanActive } from "../utils/billing.server.js";
 import { Star, MessageSquare, Clock, MessageCircleText, MessageCirclePlus } from "lucide-react";
-import process from "process";
 
 export const loader = async ({ request }) => {
-  const { session, admin, billing } = await authenticate.admin(request);
+  const { session } = await authenticate.admin(request);
   const shop = session.shop;
   const url = new URL(request.url);
 
@@ -27,80 +24,77 @@ export const loader = async ({ request }) => {
 
   await connectDB();
 
-  // Run all required database reads and live billing check concurrently in parallel
-  const [storeDoc, totalRequests, billingResult] = await Promise.all([
-    StoreReviews.findOne({ shop }).lean({ virtuals: true }),
-    ReviewRequest.countDocuments({ shop }),
-    checkProPlanActive({ admin, billing, shop }),
+  const [dashboard] = await StoreReviews.aggregate([
+    { $match: { shop } },
+    {
+      $project: {
+        onboardingCompleted: 1,
+        reviews: { $ifNull: ["$reviews", []] },
+      },
+    },
+    {
+      $project: {
+        onboardingCompleted: 1,
+        totalReviews: { $size: "$reviews" },
+        published: {
+          $filter: {
+            input: "$reviews",
+            cond: { $eq: [{ $toUpper: "$$this.status" }, "PUBLISHED"] },
+          },
+        },
+        pendingReviews: {
+          $size: {
+            $filter: {
+              input: "$reviews",
+              cond: { $eq: [{ $toUpper: "$$this.status" }, "PENDING"] },
+            },
+          },
+        },
+        recent: { $slice: [{ $sortArray: { input: "$reviews", sortBy: { createdAt: -1, _id: -1 } } }, 5] },
+      },
+    },
+    {
+      $project: {
+        _id: 0,
+        onboardingCompleted: 1,
+        metrics: {
+          totalReviews: "$totalReviews",
+          pendingReviews: "$pendingReviews",
+          publishedReviews: { $size: "$published" },
+          averageRating: { $avg: "$published.rating" },
+        },
+        recentReviews: {
+          $map: {
+            input: "$recent",
+            as: "review",
+            in: {
+              id: { $toString: "$$review._id" },
+              rating: "$$review.rating",
+              status: "$$review.status",
+              title: "$$review.title",
+              body: "$$review.body",
+              authorName: "$$review.authorName",
+              createdAt: "$$review.createdAt",
+              verified: { $and: ["$$review.verified", { $ne: [{ $ifNull: ["$$review.authorEmail", ""] }, ""] }] },
+            },
+          },
+        },
+      },
+    },
   ]);
 
-  const isOnboardingCompleted = Boolean(storeDoc?.onboardingCompleted);
-
   // If onboarding is not yet completed for this store, direct to the setup wizard
-  if (!isOnboardingCompleted) {
+  if (!dashboard?.onboardingCompleted) {
     const params = new URLSearchParams(url.searchParams);
     return redirect(`/app/onboarding?${params.toString()}`);
   }
 
-  const allReviews = (storeDoc?.reviews || []).map((r) => ({
-    ...r,
-    id: r.id || r._id?.toString(),
-  }));
-
-  // Calculate dashboard KPI metrics directly in-memory from the loaded store document
-  const totalReviews = allReviews.length;
-  const publishedReviews = allReviews.filter((r) => (r.status || "").toUpperCase() === "PUBLISHED");
-  const pendingReviews = allReviews.filter((r) => (r.status || "").toUpperCase() === "PENDING").length;
-
-  const distribution = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
-  let weightedSum = 0;
-
-  publishedReviews.forEach((item) => {
-    if (distribution[item.rating] !== undefined) {
-      distribution[item.rating] += 1;
-      weightedSum += item.rating;
-    }
-  });
-
-  const pubCount = publishedReviews.length;
-  const averageRating = pubCount > 0 ? (weightedSum / pubCount).toFixed(1) : "0.0";
-
-  const metrics = {
-    totalReviews,
-    publishedReviews: pubCount,
-    pendingReviews,
-    averageRating: Number(averageRating),
-    distribution,
-    totalRequests,
-  };
-
-  // Extract the 5 most recent reviews
-  allReviews.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-  const recentReviews = allReviews.slice(0, 5);
-
-  const shopSettings = {
-    shop,
-    plan: storeDoc?.plan || "FREE",
-    widgetSettings: storeDoc?.widgetSettings || {},
-    onboardingStep: storeDoc?.onboardingStep || 1,
-    onboardingCompleted: true,
-    primaryColor: storeDoc?.widgetSettings?.primaryColor || "#FFB800",
-    badgeColor: storeDoc?.widgetSettings?.badgeColor || "#10B981",
-    autoPublish: true,
-    minAutoPublishRating: 4,
-    enableAiFeatures: true,
-  };
-
-  const hasActivePayment = Boolean(billingResult?.hasActivePayment);
-
   return {
-    metrics,
-    recentReviews,
-    shopSettings,
-    shop,
-    apiKey: process.env.SHOPIFY_API_KEY || "f79eb2d3832f37be2bb3a5c7c1efd416",
-    hasActivePayment,
-    currentPlan: hasActivePayment ? "PRO" : "FREE",
+    metrics: {
+      ...dashboard.metrics,
+      averageRating: Number((dashboard.metrics.averageRating ?? 0).toFixed(1)),
+    },
+    recentReviews: dashboard.recentReviews,
     justCompleted: url.searchParams.get("setupComplete") === "true",
   };
 };
@@ -113,8 +107,6 @@ export default function DashboardPage() {
     totalReviews: 0,
     publishedReviews: 0,
     pendingReviews: 0,
-    totalRequests: 0,
-    distribution: { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 },
   };
   const recentReviews = loaderData?.recentReviews || [];
 
@@ -259,7 +251,7 @@ export default function DashboardPage() {
 
                         <s-text color="subdued">
                           By {r.authorName} on {new Date(r.createdAt).toLocaleDateString()}
-                          {Boolean(r.verified && r.authorEmail) && " • Verified Buyer"}
+                          {r.verified && " • Verified Buyer"}
                         </s-text>
                       </s-stack>
                     </s-box>

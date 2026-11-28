@@ -9,7 +9,7 @@ export const BLOCK_DEV_STORES = true;
  * to allow the app on specific development stores for testing.
  */
 export const ALLOWED_DEV_STORES = [
-  // "heritage-dev-3.myshopify.com",
+  "heritage-dev-3.myshopify.com",
 ];
 
 const SHOP_PLAN_QUERY = `#graphql

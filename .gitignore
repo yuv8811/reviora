@@ -13,6 +13,8 @@ node_modules
 /prisma/dev.sqlite-journal
 database.sqlite
 
+scripts
+
 .env
 .env.*
 atlas-credentials.env

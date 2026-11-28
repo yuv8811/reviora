@@ -31,9 +31,8 @@ export const loader = async ({ request }) => {
   const { session, admin } = await authenticate.admin(request);
 
   // Check Shopify plan & plan type, and persist to StoreReviews
-  const planInfo = await getShopPlanInfo(admin);
-  await connectDB();
-  await StoreReviews.updateOne(
+  const [planInfo] = await Promise.all([getShopPlanInfo(admin), connectDB()]);
+  const storeDoc = await StoreReviews.findOneAndUpdate(
     { shop: session.shop },
     {
       $set: {
@@ -41,8 +40,8 @@ export const loader = async ({ request }) => {
         isDevelopmentStore: planInfo.isDevStore,
       },
     },
-    { upsert: true }
-  );
+    { upsert: true, new: true, projection: { onboardingCompleted: 1 } }
+  ).lean();
 
   // Block development stores when BLOCK_DEV_STORES is enabled and store is not allowlisted
   if (BLOCK_DEV_STORES && planInfo.isDevStore && !isAllowedDevStore(session.shop)) {
@@ -59,10 +58,6 @@ export const loader = async ({ request }) => {
     console.error("[Slack] Error checking install alert in app.jsx:", err)
   );
 
-  const storeDoc = await StoreReviews.findOne(
-    { shop: session.shop },
-    { onboardingCompleted: 1 }
-  ).lean();
   const isOnboardingCompleted = Boolean(storeDoc?.onboardingCompleted);
 
   // If onboarding is not completed, route main app entry to onboarding wizard unless user navigated to a specific sub-page
