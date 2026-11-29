@@ -1,14 +1,14 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   defaultTemplate,
-  templateLimits,
+  layoutLimit,
   renderInvitation,
 } from "../utils/reviewInvitation.js";
 import {
-  Form,
-  useActionData,
+  Link,
+  useFetcher,
+  useSearchParams,
   useLoaderData,
-  useNavigation,
 } from "react-router";
 import { authenticate } from "../shopify.server.js";
 import { connectDB } from "../db.server.js";
@@ -41,7 +41,8 @@ export async function loader({ request }) {
     template: { ...defaultTemplate, ...mail.template },
     enabled: !!mail.enabled,
     reply: mail.reply,
-    pending: mail.pendingReply,
+    pending: mail.proof && mail.proofUntil > new Date() ? mail.pendingReply : null,
+    codeExpiresAt: mail.proofUntil?.getTime(),
     custom: mail.custom,
     candidate: mail.candidate,
     proof: mail.dnsToken,
@@ -71,54 +72,104 @@ export async function action({ request }) {
     return { error: error.message };
   }
 }
-function SettingForm({ intent, label, children }) {
-  const busy = useNavigation().state !== "idle";
+function SettingForm({ intent, label, disabled = false, showButton = true, children }) {
+  const fetcher = useFetcher({ key: "mail-settings" });
+  const busy = fetcher.state !== "idle";
   return (
-    <Form method="post">
+    <fetcher.Form method="post" preventScrollReset onSubmit={(event) => {
+      if (busy || disabled || !showButton) event.preventDefault();
+    }}>
       <input type="hidden" name="intent" value={intent} />
       <s-stack gap="base">
         {children}
-        <s-box>
+        {showButton && <s-box>
           <s-button
             type="submit"
             variant="primary"
-            disabled={busy || undefined}
+            loading={busy && fetcher.formData?.get("intent") === intent ? true : undefined}
+            disabled={busy || disabled || undefined}
           >
             {label}
           </s-button>
-        </s-box>
+        </s-box>}
       </s-stack>
-    </Form>
+    </fetcher.Form>
+  );
+}
+function AddressForm({ intent, label, fieldLabel, initial = "" }) {
+  const [address, setAddress] = useState(initial);
+  const unchanged = intent === "custom" && address.trim().toLowerCase() === initial.toLowerCase();
+  return (
+    <SettingForm intent={intent} label={label} disabled={!address.trim() || unchanged}>
+      <s-email-field name="address" label={fieldLabel} value={address}
+        onInput={(event) => setAddress(event.currentTarget.value)} required />
+    </SettingForm>
+  );
+}
+
+function ConfirmationForm({ address, expiresAt }) {
+  const [code, setCode] = useState("");
+  const [expired, setExpired] = useState(() => expiresAt <= Date.now());
+  useEffect(() => {
+    const timer = setTimeout(() => setExpired(true), Math.max(0, expiresAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [expiresAt]);
+  if (expired) return null;
+  return (
+    <SettingForm intent="confirm" label="Confirm address" disabled={!code.trim()}>
+      <s-text-field name="code" label="Confirmation code" value={code}
+        details={`Enter the latest code sent to ${address}.`}
+        onInput={(event) => setCode(event.currentTarget.value)} required />
+    </SettingForm>
+  );
+}
+
+function SenderSettingsForm({ mail }) {
+  const [name, setName] = useState(mail.name);
+  const [enabled, setEnabled] = useState(mail.enabled);
+  const checkbox = useRef(null);
+  useEffect(() => {
+    const field = checkbox.current;
+    const update = () => setEnabled(field.checked);
+    field.addEventListener("change", update);
+    return () => field.removeEventListener("change", update);
+  }, []);
+  return (
+    <SettingForm intent="settings" label="Save settings" disabled={!name.trim()}
+      showButton={name.trim() !== mail.name || enabled !== mail.enabled}>
+      <s-text-field label="Store display name" name="name" value={name} maxLength={80}
+        onInput={(event) => setName(event.currentTarget.value)} required />
+      <s-checkbox ref={checkbox} name="enabled" checked={enabled || undefined}
+        label="Send an invitation seven days after fulfillment" />
+    </SettingForm>
   );
 }
 function TemplateEditor({ mail }) {
-  const [draft, setDraft] = useState(mail.template);
-  const preview = renderInvitation(draft, {
+  const [layout, setLayout] = useState(mail.template.layout);
+  const preview = renderInvitation({ ...mail.template, layout }, {
     store: mail.name,
     product: "Ceramic mug",
     reviewUrl: "https://example.invalid/products/mug",
     unsubscribeUrl: "https://example.invalid/unsubscribe",
   });
-  function field(key) {
-    return {
-      name: key,
-      value: draft[key],
-      maxLength: templateLimits[key],
-      required: true,
-      onInput: (event) =>
-        setDraft({ ...draft, [key]: event.currentTarget.value }),
-    };
-  }
   return (
     <div className="reviora-mail-editor">
       <s-section heading="Review invitation">
-        <SettingForm intent="template" label="Save template">
+        <SettingForm intent="template" label="Save template" disabled={!layout.trim()}
+          showButton={layout.trim().replace(/\r\n/g, "\n") !== mail.template.layout.trim().replace(/\r\n/g, "\n")}>
           <s-paragraph>
             This email is used for manual requests and automatic invitations.
           </s-paragraph>
-          <s-text-field label="Subject line" {...field("subject")} />
-          <s-text-area label="Message" rows={6} {...field("body")} />
-          <s-text-field label="Review link text" {...field("button")} />
+          <s-text-area
+            label="Invitation HTML"
+            name="layout"
+            rows={16}
+            value={layout}
+            required
+            maxLength={layoutLimit}
+            onInput={(event) => setLayout(event.currentTarget.value)}
+            details="Paste your email HTML here. You can include inline styles."
+          />
           <s-paragraph>
             Use {"{{store}}"} for your store name and {"{{product}}"} for the
             purchased product. Rating and unsubscribe links are included
@@ -132,9 +183,13 @@ function TemplateEditor({ mail }) {
           {mail.reply && <s-text>Reply to {mail.reply}</s-text>}
           <s-heading>{preview.subject}</s-heading>
           <s-divider />
-          <div className="reviora-mail-preview" inert="">
-            <div dangerouslySetInnerHTML={{ __html: preview.htmlContent }} />
-          </div>
+          <iframe
+            title="Invitation email body"
+            className="reviora-mail-preview"
+            sandbox=""
+            srcDoc={`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:0;overflow-wrap:anywhere}a{pointer-events:none}</style>${preview.htmlContent}`}
+            tabIndex={-1}
+          />
         </s-stack>
       </s-section>
     </div>
@@ -142,9 +197,11 @@ function TemplateEditor({ mail }) {
 }
 
 export default function MailSettings() {
-  const m = useLoaderData(),
-    feedback = useActionData();
-  const [section, setSection] = useState("sender");
+  const m = useLoaderData();
+  const fetcher = useFetcher({ key: "mail-settings" });
+  const feedback = fetcher.state === "idle" ? fetcher.data : undefined;
+  const [params] = useSearchParams();
+  const section = params.get("view") === "template" ? "template" : "sender";
   return (
     <s-page heading="Email settings">
       <s-link slot="breadcrumb-actions" href="/app/requests">
@@ -156,42 +213,19 @@ export default function MailSettings() {
         </s-banner>
       )}
       <s-stack gap="base">
-        <s-stack
-          direction="inline"
-          gap="small"
-          accessibilityLabel="Email settings views"
-        >
-          <s-button
-            variant={section === "sender" ? "primary" : "secondary"}
-            onClick={() => setSection("sender")}
-          >
-            Sender settings
-          </s-button>
-          <s-button
-            variant={section === "template" ? "primary" : "secondary"}
-            onClick={() => setSection("template")}
-          >
-            Invitation template
-          </s-button>
-        </s-stack>
+        <nav className="reviora-mail-nav" aria-label="Email settings views">
+          {Object.entries({ sender: "Sender settings", template: "Invitation template" }).map(([view, label]) => {
+            const search = new URLSearchParams(params);
+            search.set("view", view);
+            return <Link key={view} to={{ search: search.toString() }}
+              preventScrollReset aria-current={section === view ? "page" : undefined}>{label}</Link>;
+          })}
+        </nav>
         <div hidden={section !== "sender"}>
           <div className="reviora-mail-editor">
             <div>
               <s-section heading="Sender and automation">
-                <SettingForm intent="settings" label="Save settings">
-                  <s-text-field
-                    label="Store display name"
-                    name="name"
-                    value={m.name}
-                    maxLength={80}
-                    required
-                  />
-                  <s-checkbox
-                    name="enabled"
-                    checked={m.enabled || undefined}
-                    label="Send an invitation seven days after fulfillment"
-                  />
-                </SettingForm>
+                <SenderSettingsForm mail={m} />
               </s-section>
               <s-section heading="Reply-to email">
                 <s-stack gap="base">
@@ -199,23 +233,8 @@ export default function MailSettings() {
                     {m.reply ||
                       "Replies go to the sending address until you confirm a reply-to email."}
                   </s-paragraph>
-                  <SettingForm intent="reply" label="Send confirmation code">
-                    <s-email-field
-                      name="address"
-                      label="Reply-to email"
-                      required
-                    />
-                  </SettingForm>
-                  <SettingForm intent="confirm" label="Confirm address">
-                    <s-text-field
-                      name="code"
-                      label="Confirmation code"
-                      details={m.pending
-                        ? `Enter the latest code sent to ${m.pending}.`
-                        : "Paste the code from your confirmation email within 15 minutes."}
-                      required
-                    />
-                  </SettingForm>
+                  <AddressForm intent="reply" label="Send confirmation code" fieldLabel="Reply-to email" />
+                  {m.pending && <ConfirmationForm key={m.codeExpiresAt} address={m.pending} expiresAt={m.codeExpiresAt} />}
                 </s-stack>
               </s-section>
             </div>
@@ -225,14 +244,8 @@ export default function MailSettings() {
                   Active sender:{" "}
                   {m.active ? m.custom : "Reviora’s shared Brevo sender"}
                 </s-paragraph>
-                <SettingForm intent="custom" label="Set sender">
-                  <s-email-field
-                    name="address"
-                    label="Custom From address"
-                    value={m.candidate || m.custom || ""}
-                    required
-                  />
-                </SettingForm>
+                <AddressForm key={m.candidate || m.custom || ""} intent="custom" label="Set sender"
+                  fieldLabel="Custom From address" initial={m.candidate || m.custom || ""} />
                 {m.proof && m.candidate && (
                   <s-paragraph>
                     Add a TXT record at _reviora.{m.candidate.split("@")[1]}{" "}

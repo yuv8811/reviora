@@ -1952,11 +1952,33 @@ body.reviora-modal-open {
 }
 
 .reviora-mail-preview {
-  overflow-wrap: anywhere;
+  display: block;
+  border: 0;
+  width: 100%;
+  height: 32rem;
 }
 
 @media (max-width: 760px) {
   .reviora-mail-editor {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+.reviora-mail-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.reviora-mail-nav a {
+  padding: 7px 12px;
+  border: 1px solid #aaa;
+  border-radius: 8px;
+  background: white;
+  color: #303030;
+  font: 600 14px/1.25 system-ui, sans-serif;
+  text-decoration: none;
+}
+.reviora-mail-nav a[aria-current="page"] {
+  background: #303030;
+  color: white;
+  border-color: #303030;
 }

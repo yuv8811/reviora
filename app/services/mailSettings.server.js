@@ -1,4 +1,4 @@
-import { templateLimits } from "../utils/reviewInvitation.js";
+import { layoutLimit } from "../utils/invitationDefaults.js";
 import { randomBytes, createHash } from "node:crypto";
 import { resolveTxt } from "node:dns/promises";
 import process from "node:process";
@@ -22,21 +22,20 @@ export async function updateMail(shop, form) {
     .toLowerCase();
   const save = (fields) => StoreReviews.updateOne({ shop }, { $set: fields });
   if (intent === "template") {
-    const template = {};
-    for (const [field, limit] of Object.entries(templateLimits)) {
-      const value = String(form.get(field) || "").trim();
-      if (!value || value.length > limit) throw new Error("Enter a "+field+" between 1 and "+limit+" characters.");
-      template[field] = value;
-    }
-    await save({"mail.template":template});
+    const layout = String(form.get("layout") || "").trim();
+    if (!layout || layout.length > layoutLimit)
+      throw new Error(`Enter an HTML template between 1 and ${layoutLimit} characters.`);
+    if (!/<[a-z][\w:-]*(?:\s[^<>]*)?\s*\/?>/i.test(layout))
+      throw new Error("Include an HTML element in your template, such as <p>Your message</p>.");
+    await save({ "mail.template.layout": layout });
     return "Review invitation template saved.";
   }
   if (intent === "settings") {
+    const name = String(form.get("name") || "").trim();
+    if (!name) throw new Error("Enter a store display name.");
     if (form.has("enabled")) defaultAddress();
     await save({
-      "mail.name": String(form.get("name") || "")
-        .trim()
-        .slice(0, 80),
+      "mail.name": name.slice(0, 80),
       "mail.enabled": form.has("enabled"),
     });
     if (!form.has("enabled")) {
@@ -88,24 +87,32 @@ export async function updateMail(shop, form) {
       },
       {
         $set: {
-          "mail.pendingReply": address,
           "mail.proof": digest(code),
           "mail.proofUntil": new Date(now + 15 * 60000),
         },
+        $unset: { "mail.pendingReply": 1 },
       },
-      { returnDocument: "after", projection: { "mail.proof": 1, "mail.pendingReply": 1 } },
+      { returnDocument: "after", projection: { "mail.proof": 1 } },
     ).lean();
     if (!saved)
       throw new Error("Wait one minute before requesting another code.");
-    if (saved.mail?.pendingReply !== address || saved.mail?.proof !== digest(code))
+    if (saved.mail?.proof !== digest(code))
       throw new Error("Could not save the confirmation for this store. No code was sent.");
-    await brevo("/smtp/email", "POST", {
-      sender: { name: "Reviora", email: from },
-      to: [{ email: address }],
-      subject: "Confirm your Reviora reply address",
-      textContent:
-        "Paste this code into Review emails within 15 minutes: " + code,
-    });
+    const reservation = { shop, "mail.proof": digest(code) };
+    try {
+      await brevo("/smtp/email", "POST", {
+        sender: { name: "Reviora", email: from },
+        to: [{ email: address }],
+        subject: "Confirm your Reviora reply address",
+        textContent:
+          "Paste this code into Review emails within 15 minutes: " + code,
+      });
+    } catch (error) {
+      await StoreReviews.updateOne(reservation, { $unset: { "mail.proof": 1, "mail.proofUntil": 1 } });
+      throw error;
+    }
+    const sent = await StoreReviews.updateOne(reservation, { $set: { "mail.pendingReply": address } });
+    if (!sent.modifiedCount) throw new Error("A newer code was requested. Use the latest email.");
     return "Check your inbox for the confirmation code.";
   }
   const mail =

@@ -85,7 +85,7 @@ const StoreReviewsSchema = new mongoose.Schema(
     onboardingStep: { type: Number, default: 1 },
     onboardingCompleted: { type: Boolean, default: false },
     mail: {
-      template: { subject: String, body: String, button: String },
+      template: { subject: String, body: String, button: String, layout: String },
       enabled: Boolean, name: String, reply: String, pendingReply: String,
       proof: String, proofUntil: Date, domainId: String, brevoDomain: String, brevoSenderId: Number, custom: String,
       domainStatus: String, candidate: String, dnsToken: String,
