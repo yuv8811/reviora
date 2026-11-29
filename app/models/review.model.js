@@ -108,6 +108,10 @@ StoreReviewsSchema.virtual("id").get(function () {
 StoreReviewsSchema.set("toJSON", { virtuals: true });
 StoreReviewsSchema.set("toObject", { virtuals: true });
 
+// A dev-server reload can retain a model compiled before these fields existed.
+if (mongoose.models.StoreReviews && !mongoose.models.StoreReviews.schema.path("mail.proof")) {
+  mongoose.deleteModel("StoreReviews");
+}
 export const StoreReviews =
   mongoose.models.StoreReviews || mongoose.model("StoreReviews", StoreReviewsSchema);
 

@@ -48,10 +48,13 @@ export async function updateMail(shop, form) {
     return "Settings saved.";
   }
   if (intent === "confirm") {
+    const code = String(form.get("code") || "").trim().toLowerCase();
+    if (!code) throw new Error("Paste the code from your confirmation email.");
     const result = await StoreReviews.updateOne(
       {
         shop,
-        "mail.proof": digest(String(form.get("code")).trim()),
+        "mail.proof": digest(code),
+        "mail.pendingReply": { $type: "string" },
         "mail.proofUntil": { $gt: new Date() },
       },
       [
@@ -60,8 +63,14 @@ export async function updateMail(shop, form) {
       ],
       { updatePipeline: true },
     );
-    if (!result.modifiedCount)
-      throw new Error("The confirmation code is invalid or expired.");
+    if (!result.modifiedCount) {
+      const store = await StoreReviews.findOne({ shop }, "mail.pendingReply mail.proofUntil").lean();
+      if (!store?.mail?.pendingReply)
+        throw new Error("This store has no pending confirmation. Enter your reply-to email and request a new code.");
+      if (!store.mail.proofUntil || store.mail.proofUntil <= new Date())
+        throw new Error("The 15-minute confirmation window has ended. Request a new code.");
+      throw new Error("That code does not match. Paste the latest code sent to " + store.mail.pendingReply + ".");
+    }
     return "Reply address confirmed.";
   }
   if (intent === "reply") {
@@ -69,7 +78,7 @@ export async function updateMail(shop, form) {
     const code = token();
     const from = defaultAddress();
     const now = Date.now();
-    const result = await StoreReviews.updateOne(
+    const saved = await StoreReviews.findOneAndUpdate(
       {
         shop,
         $or: [
@@ -84,9 +93,12 @@ export async function updateMail(shop, form) {
           "mail.proofUntil": new Date(now + 15 * 60000),
         },
       },
-    );
-    if (!result.modifiedCount)
+      { returnDocument: "after", projection: { "mail.proof": 1, "mail.pendingReply": 1 } },
+    ).lean();
+    if (!saved)
       throw new Error("Wait one minute before requesting another code.");
+    if (saved.mail?.pendingReply !== address || saved.mail?.proof !== digest(code))
+      throw new Error("Could not save the confirmation for this store. No code was sent.");
     await brevo("/smtp/email", "POST", {
       sender: { name: "Reviora", email: from },
       to: [{ email: address }],

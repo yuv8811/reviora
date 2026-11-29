@@ -206,15 +206,16 @@ export default function MailSettings() {
                       required
                     />
                   </SettingForm>
-                  {m.pending && (
-                    <SettingForm intent="confirm" label="Confirm address">
-                      <s-text-field
-                        name="code"
-                        label={`Code sent to ${m.pending}`}
-                        required
-                      />
-                    </SettingForm>
-                  )}
+                  <SettingForm intent="confirm" label="Confirm address">
+                    <s-text-field
+                      name="code"
+                      label="Confirmation code"
+                      details={m.pending
+                        ? `Enter the latest code sent to ${m.pending}.`
+                        : "Paste the code from your confirmation email within 15 minutes."}
+                      required
+                    />
+                  </SettingForm>
                 </s-stack>
               </s-section>
             </div>
