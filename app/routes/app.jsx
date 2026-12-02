@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Outlet, useLoaderData, useRouteError, isRouteErrorResponse, useNavigation, useLocation, redirect } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { AppProvider } from "@shopify/shopify-app-react-router/react";
@@ -93,6 +94,22 @@ export default function App() {
   const location = useLocation();
 
   const apiKey = data?.apiKey;
+  const chatEnabled = Boolean(data?.shop && !data.isDevStoreBlocked);
+
+  useEffect(() => {
+    if (!chatEnabled || document.getElementById("brevo-conversations-script")) return;
+
+    window.BrevoConversationsID = "699c1963597533f0a20b3915";
+    window.BrevoConversations ||= function () {
+      (window.BrevoConversations.q ||= []).push(arguments);
+    };
+
+    const script = document.createElement("script");
+    script.id = "brevo-conversations-script";
+    script.async = true;
+    script.src = "https://conversations-widget.brevo.com/brevo-conversations.js";
+    document.head.appendChild(script);
+  }, [chatEnabled]);
 
   // Immediate skeleton display whenever page is loading
   const isLoading = navigation.state === "loading";
