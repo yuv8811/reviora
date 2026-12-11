@@ -85,3 +85,5 @@ type = "json"
 access.admin = "merchant_read"
 access.storefront = "public_read"
 
+[network_access]
+allowed_sources = ["https://reviora-ef66.onrender.com"]
